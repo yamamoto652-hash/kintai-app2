@@ -1,0 +1,1727 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>スタッフ簡単申請・管理システム</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome for beautiful icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts Inter & Noto Sans JP -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background-color: #f7f5f0; /* 温かみのあるアイボリー背景 */
+        }
+        /* スムーズなトランジション */
+        .tab-transition {
+            transition: all 0.2s ease-in-out;
+        }
+        /* スクロールバー非表示 */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="min-h-screen pb-20">
+
+    <script>
+        // アクティブスタッフ情報 (デフォルト。CSVアップロードで上書き可能)
+        let staffList = [
+            { id: "ogata", name: "緒方 優香" },
+            { id: "sato", name: "佐藤 美智子" },
+            { id: "tanaka", name: "田中 洋子" },
+            { id: "admin", name: "【管理者】チェック用" }
+        ];
+
+        // 業務の4種類
+        const jobTypes = [
+            { id: "measures", name: "空室対策（セッティング）" },
+            { id: "survey", name: "現地調査（現調）" },
+            { id: "install", name: "追加設置" },
+            { id: "removal", name: "撤去作業" }
+        ];
+
+        // 立替の4種類
+        const expenseTypes = [
+            { id: "transit", name: "交通費 🚊" },
+            { id: "supplies", name: "その他備品立替 🧼" },
+            { id: "elements", name: "エレメンツ購入 🛍️" },
+            { id: "furniture", name: "家具購入 🛋️" }
+        ];
+
+        // マスター金額設定 (ローカルストレージまたはデフォルト値、管理者画面で変更可能)
+        let masterSettings = {
+            hourlyRate: 1200,          // イレギュラー対応時給
+            allowanceTravel: 1000,     // 移動手当
+            allowanceDelivery: 500,    // デリバリー費
+            jobRates: {                // 業務ごとの固定単価設定
+                "空室対策（セッティング）": 5000,
+                "現地調査（現調）": 2500,
+                "追加設置": 2000,
+                "撤去作業": 3000
+            }
+        };
+
+        // ローカルストレージから設定を復元
+        if (localStorage.getItem('kintai_master_settings')) {
+            try {
+                masterSettings = JSON.parse(localStorage.getItem('kintai_master_settings'));
+            } catch(e) {
+                console.error("設定データの読み込みに失敗しました", e);
+            }
+        }
+
+        // スタッフリストもローカルストレージから復元
+        if (localStorage.getItem('kintai_staff_list')) {
+            try {
+                staffList = JSON.parse(localStorage.getItem('kintai_staff_list'));
+            } catch(e) {}
+        }
+
+        // アプリ内の状態
+        let currentStaff = staffList[0]; // デフォルトは最初のスタッフ
+        let activeTab = 'report'; // report (報告), expense (立替), history (履歴), admin (管理者)
+        
+        // 領収書の添付データ一時保持（Base64形式）
+        let uploadedReceiptBase64 = "";
+
+        // モックデータ（履歴）の初期値
+        let dbData = {
+            reports: [
+                {
+                    id: "rep_1",
+                    staffId: "ogata",
+                    staffName: "緒方 優香",
+                    date: "2026-06-15",
+                    jobType: "空室対策（セッティング）",
+                    propertyType: "マンション",
+                    propertyName: "グランドハイツ烏丸 302号室",
+                    allowance: { travel: true, delivery: false }, 
+                    irregularMinutes: 45, 
+                    jobRate: 5000,             // 申請時のマスタ単価
+                    allowanceTravelRate: 1000,
+                    allowanceDeliveryRate: 500,
+                    status: "approved", 
+                    timestamp: new Date("2026-06-15T17:30:00").getTime()
+                },
+                {
+                    id: "rep_2",
+                    staffId: "ogata",
+                    staffName: "緒方 優香",
+                    date: "2026-06-16",
+                    jobType: "現地調査（現調）",
+                    propertyType: "戸建て",
+                    propertyName: "嵐山一戸建てプロジェクト",
+                    allowance: { travel: true, delivery: true }, 
+                    irregularMinutes: 0,
+                    jobRate: 2500,
+                    allowanceTravelRate: 1000,
+                    allowanceDeliveryRate: 500,
+                    status: "pending",
+                    timestamp: new Date("2026-06-16T15:10:00").getTime()
+                },
+                {
+                    id: "rep_3",
+                    staffId: "sato",
+                    staffName: "佐藤 美智子",
+                    date: "2026-06-17",
+                    jobType: "追加設置",
+                    propertyType: "マンション",
+                    propertyName: "メゾン鴨川 105",
+                    allowance: { travel: false, delivery: true },
+                    irregularMinutes: 90, 
+                    jobRate: 2000,
+                    allowanceTravelRate: 1000,
+                    allowanceDeliveryRate: 500,
+                    status: "pending",
+                    timestamp: new Date("2026-06-17T18:00:00").getTime()
+                }
+            ],
+            expenses: [
+                {
+                    id: "exp_1",
+                    staffId: "ogata",
+                    staffName: "緒方 優香",
+                    date: "2026-06-15",
+                    type: "交通費 🚊",
+                    payee: "JR西日本",
+                    description: "京都駅〜烏丸御池駅 往復切符",
+                    amount: 520,
+                    receipt: "https://placehold.co/400x500/e2e8f0/475569?text=JR_Receipt_Sample",
+                    status: "approved",
+                    timestamp: new Date("2026-06-15T17:35:00").getTime()
+                },
+                {
+                    id: "exp_2",
+                    staffId: "ogata",
+                    staffName: "緒方 優香",
+                    date: "2026-06-16",
+                    type: "その他備品立替 🧼",
+                    payee: "ニトリ 京都ヨドバシ店",
+                    description: "ディスプレイ用のフェイクグリーン・洗剤類",
+                    amount: 1980,
+                    receipt: "https://placehold.co/400x500/cbd5e1/1e293b?text=Nitori_Receipt_Sample",
+                    status: "pending",
+                    timestamp: new Date("2026-06-16T15:15:00").getTime()
+                }
+            ]
+        };
+
+        // ローカルストレージから履歴データを読み込み
+        if (localStorage.getItem('kintai_db_data')) {
+            try {
+                dbData = JSON.parse(localStorage.getItem('kintai_db_data'));
+            } catch(e) {}
+        }
+    </script>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, updateDoc, collection, onSnapshot, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'kintai-app-demo';
+        let db = null;
+        let auth = null;
+        let isFirebaseConnected = false;
+
+        if (typeof __firebase_config !== 'undefined') {
+            try {
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+                
+                signInAnonymously(auth).then((userCredential) => {
+                    isFirebaseConnected = true;
+                    console.log("Firebase Connected:", userCredential.user.uid);
+                    setupRealtimeSync();
+                }).catch((error) => {
+                    console.warn("Firebase Auth Error, fallback to local storage:", error);
+                });
+            } catch (e) {
+                console.warn("Firebase Init Error, fallback to local storage:", e);
+            }
+        }
+
+        // データリアルタイム同期
+        function setupRealtimeSync() {
+            if (!db) return;
+
+            // 報告同期
+            const reportsCol = collection(db, 'artifacts', appId, 'public', 'data', 'reports');
+            onSnapshot(reportsCol, (snapshot) => {
+                const loadedReports = [];
+                snapshot.forEach(doc => {
+                    loadedReports.push({ id: doc.id, ...doc.data() });
+                });
+                if (loadedReports.length > 0) {
+                    dbData.reports = loadedReports;
+                    saveToLocalStorage();
+                    updateUI();
+                }
+            });
+
+            // 立替同期
+            const expensesCol = collection(db, 'artifacts', appId, 'public', 'data', 'expenses');
+            onSnapshot(expensesCol, (snapshot) => {
+                const loadedExpenses = [];
+                snapshot.forEach(doc => {
+                    loadedExpenses.push({ id: doc.id, ...doc.data() });
+                });
+                if (loadedExpenses.length > 0) {
+                    dbData.expenses = loadedExpenses;
+                    saveToLocalStorage();
+                    updateUI();
+                }
+            });
+
+            // 設定同期
+            const settingsDoc = doc(db, 'artifacts', appId, 'public', 'settings');
+            onSnapshot(settingsDoc, (snapshot) => {
+                if (snapshot.exists()) {
+                    masterSettings = snapshot.data();
+                    localStorage.setItem('kintai_master_settings', JSON.stringify(masterSettings));
+                    updateUI();
+                }
+            });
+        }
+
+        // 保存用共通処理
+        function saveToLocalStorage() {
+            localStorage.setItem('kintai_db_data', JSON.stringify(dbData));
+        }
+
+        window.saveReportToDB = async function(reportData) {
+            if (isFirebaseConnected && db) {
+                try {
+                    const reportsCol = collection(db, 'artifacts', appId, 'public', 'data', 'reports');
+                    await addDoc(reportsCol, reportData);
+                } catch (e) {
+                    fallbackSaveReport(reportData);
+                }
+            } else {
+                fallbackSaveReport(reportData);
+            }
+            updateUI();
+        };
+
+        function fallbackSaveReport(reportData) {
+            reportData.id = "rep_" + Date.now();
+            dbData.reports.push(reportData);
+            saveToLocalStorage();
+        }
+
+        window.saveExpenseToDB = async function(expenseData) {
+            if (isFirebaseConnected && db) {
+                try {
+                    const expensesCol = collection(db, 'artifacts', appId, 'public', 'data', 'expenses');
+                    await addDoc(expensesCol, expenseData);
+                } catch (e) {
+                    fallbackSaveExpense(expenseData);
+                }
+            } else {
+                fallbackSaveExpense(expenseData);
+            }
+            updateUI();
+        };
+
+        function fallbackSaveExpense(expenseData) {
+            expenseData.id = "exp_" + Date.now();
+            dbData.expenses.push(expenseData);
+            saveToLocalStorage();
+        }
+
+        window.updateStatusInDB = async function(type, id, newStatus) {
+            if (isFirebaseConnected && db) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'public', 'data', type, id);
+                    await updateDoc(docRef, { status: newStatus });
+                } catch (e) {
+                    fallbackUpdateStatus(type, id, newStatus);
+                }
+            } else {
+                fallbackUpdateStatus(type, id, newStatus);
+            }
+            updateUI();
+        };
+
+        function fallbackUpdateStatus(type, id, newStatus) {
+            const item = dbData[type].find(x => x.id === id);
+            if (item) {
+                item.status = newStatus;
+                saveToLocalStorage();
+            }
+        }
+
+        // マスター設定のDB更新
+        window.saveSettingsToDB = async function(newSettings) {
+            masterSettings = newSettings;
+            localStorage.setItem('kintai_master_settings', JSON.stringify(masterSettings));
+            
+            if (isFirebaseConnected && db) {
+                try {
+                    const settingsDoc = doc(db, 'artifacts', appId, 'public', 'settings');
+                    await setDoc(settingsDoc, masterSettings);
+                } catch (e) {
+                    console.warn("Firestore settings update failed, saved locally");
+                }
+            }
+            updateUI();
+        };
+    </script>
+
+    <div class="bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-md sticky top-0 z-50 px-4 py-3">
+        <div class="max-w-md mx-auto flex justify-between items-center">
+            <div>
+                <h1 class="text-xl font-black tracking-wider flex items-center">
+                    <i class="fa-solid fa-file-signature mr-2"></i> かんたんおしごと記録
+                </h1>
+                <p class="text-xs text-amber-100 mt-0.5">50代からでも迷わない！やさしい申請アプリ</p>
+            </div>
+            
+            <!-- スタッフ切り替え -->
+            <div class="relative">
+                <select id="staffSelector" onchange="changeStaff(this.value)" class="bg-white/25 text-white border border-white/40 rounded-lg px-2 py-1 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-white">
+                    <!-- JSで動的生成 -->
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <!-- メインコンテンツコンテナ -->
+    <main class="max-w-md mx-auto px-4 py-4">
+
+        <!-- 親切なイントロボックス -->
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 mb-4 shadow-sm" id="introBox">
+            <div class="flex items-start">
+                <span class="text-3xl mr-3">👋</span>
+                <div>
+                    <h2 class="font-bold text-amber-900 text-base" id="welcomeMessage">お疲れ様です！</h2>
+                    <p class="text-xs text-amber-800 mt-1 leading-relaxed">
+                        今日行った業務の「ほうこく」や、お財布から支払った「たてかえ」を下のボタンから選んで申請してくださいね。
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- タブナビゲーション -->
+        <div class="grid grid-cols-4 gap-2 mb-6">
+            <button onclick="switchTab('report')" id="tab-report" class="tab-transition flex flex-col items-center justify-center p-3 rounded-xl shadow-sm text-center bg-white text-gray-600 border border-gray-200">
+                <span class="text-xl mb-1">📝</span>
+                <span class="text-xs font-bold">ほうこく</span>
+            </button>
+            <button onclick="switchTab('expense')" id="tab-expense" class="tab-transition flex flex-col items-center justify-center p-3 rounded-xl shadow-sm text-center bg-white text-gray-600 border border-gray-200">
+                <span class="text-xl mb-1">🪙</span>
+                <span class="text-xs font-bold">たてかえ</span>
+            </button>
+            <button onclick="switchTab('history')" id="tab-history" class="tab-transition flex flex-col items-center justify-center p-3 rounded-xl shadow-sm text-center bg-white text-gray-600 border border-gray-200">
+                <span class="text-xl mb-1">📅</span>
+                <span class="text-xs font-bold">りれき</span>
+            </button>
+            <button onclick="switchTab('admin')" id="tab-admin" class="tab-transition flex flex-col items-center justify-center p-3 rounded-xl shadow-sm text-center bg-white text-gray-600 border border-gray-200">
+                <span class="text-xl mb-1">⚙️</span>
+                <span class="text-xs font-bold">かんり</span>
+            </button>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- TAB 1: 業務報告（ほうこく） -->
+        <!-- ========================================================= -->
+        <div id="panel-report" class="tab-content hidden">
+            <form id="reportForm" onsubmit="submitReport(event)" class="space-y-5 bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+                <h3 class="text-lg font-black text-gray-800 border-b pb-2 flex items-center">
+                    <span class="bg-amber-100 text-amber-700 w-7 h-7 rounded-full inline-flex items-center justify-center text-sm mr-2 font-bold">1</span>
+                    本日の業務内容をえらぶ
+                </h3>
+
+                <!-- 日付選択 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">🗓️ おしごとをした日</label>
+                    <input type="date" id="rep_date" required class="w-full text-lg p-3 rounded-xl border border-gray-300 focus:ring-4 focus:ring-amber-200 focus:border-amber-500 font-medium">
+                </div>
+
+                <!-- 業務の種類 (4種類) -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-2">💡 業務の種類</label>
+                    <div class="grid grid-cols-1 gap-2" id="jobTypeContainer">
+                        <!-- JSで動的生成。管理者設定した報酬金額も右端に添える -->
+                    </div>
+                </div>
+
+                <!-- 物件種別 (戸建て / マンション) -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-2">🏠 物件の種別</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button" onclick="selectPropertyType('戸建て')" id="btn-prop-house" class="py-4 px-4 rounded-xl text-center border-2 font-bold text-lg transition-all flex flex-col items-center justify-center gap-1">
+                            <span class="text-2xl">🏡</span>
+                            <span>一戸建て</span>
+                        </button>
+                        <button type="button" onclick="selectPropertyType('マンション')" id="btn-prop-apt" class="py-4 px-4 rounded-xl text-center border-2 font-bold text-lg transition-all flex flex-col items-center justify-center gap-1">
+                            <span class="text-2xl">🏢</span>
+                            <span>マンション</span>
+                        </button>
+                    </div>
+                    <input type="hidden" id="rep_property_type" required>
+                </div>
+
+                <!-- 物件名・住所 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">📍 物件名 または 物件の住所</label>
+                    <p class="text-xs text-gray-500 mb-1">※ 建物名や部屋番号まで詳しく書いてね</p>
+                    <input type="text" id="rep_property_name" required placeholder="例：メゾン鴨川 105号室" class="w-full p-3 rounded-xl border border-gray-300 focus:ring-4 focus:ring-amber-200 focus:border-amber-500 text-base">
+                </div>
+
+                <!-- 移動手当２種 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-2">🚗 移動・お届けの手当（該当をタップ）</label>
+                    <div class="space-y-2">
+                        <label class="flex items-center p-3 bg-gray-50 rounded-xl border border-gray-200 cursor-pointer select-none active:bg-gray-100">
+                            <input type="checkbox" id="rep_allowance_travel" class="w-6 h-6 rounded text-amber-600 focus:ring-amber-500 border-gray-300 mr-3">
+                            <div>
+                                <span class="font-bold text-gray-800 text-sm">🚶 移動手当（<span id="labelTravelAllowance">1,000</span>円）</span>
+                                <p class="text-xs text-gray-500">遠方への移動などが発生した場合</p>
+                            </div>
+                        </label>
+                        <label class="flex items-center p-3 bg-gray-50 rounded-xl border border-gray-200 cursor-pointer select-none active:bg-gray-100">
+                            <input type="checkbox" id="rep_allowance_delivery" class="w-6 h-6 rounded text-amber-600 focus:ring-amber-500 border-gray-300 mr-3">
+                            <div>
+                                <span class="font-bold text-gray-800 text-sm">📦 デリバリー費（<span id="labelDeliveryAllowance">500</span>円）</span>
+                                <p class="text-xs text-gray-500">荷物の運搬・デリバリー対応をした場合</p>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- イレギュラー対応（時給計算用時間） -->
+                <div class="bg-orange-50/50 p-4 rounded-xl border border-orange-100">
+                    <label class="block text-sm font-bold text-orange-900 mb-1">⏱️ イレギュラー対応にかかった時間</label>
+                    <p class="text-xs text-orange-700 mb-3">※通常の業務時間外に、トラブル等で急きょ特別に対応した時間がある場合に入力してください。</p>
+                    
+                    <div class="flex items-center justify-between bg-white p-3 rounded-xl border border-gray-300 max-w-xs mx-auto">
+                        <button type="button" onclick="adjustTime(-15)" class="w-10 h-10 bg-gray-100 active:bg-gray-200 text-gray-800 font-bold text-xl rounded-lg flex items-center justify-center">-</button>
+                        <div class="text-center">
+                            <span id="displayMinutes" class="text-xl font-black text-gray-800">なし</span>
+                            <div class="text-xs text-gray-500" id="displayHours">(0時間)</div>
+                        </div>
+                        <button type="button" onclick="adjustTime(15)" class="w-10 h-10 bg-gray-100 active:bg-gray-200 text-gray-800 font-bold text-xl rounded-lg flex items-center justify-center">+</button>
+                    </div>
+                    <input type="hidden" id="rep_irregular_minutes" value="0">
+
+                    <div id="rateCalculationPreview" class="mt-3 text-center text-xs font-bold text-orange-800 hidden">
+                        時給お支払い目安: <span id="previewPay" class="text-sm font-extrabold text-red-600">0</span>円 (時給<span id="labelHourlyRate">1200</span>円換算)
+                    </div>
+                </div>
+
+                <!-- 送信ボタン -->
+                <button type="submit" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 active:from-amber-600 active:to-orange-600 text-white font-extrabold text-lg py-4 px-6 rounded-2xl shadow-md transform active:scale-95 transition-all text-center flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-paper-plane"></i>
+                    <span>事務局に ほうこく を送る</span>
+                </button>
+            </form>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- TAB 2: 立替清算申請（たてかえ） -->
+        <!-- ========================================================= -->
+        <div id="panel-expense" class="tab-content hidden">
+            <form id="expenseForm" onsubmit="submitExpense(event)" class="space-y-5 bg-white rounded-2xl p-5 shadow-sm border border-gray-100">
+                <h3 class="text-lg font-black text-gray-800 border-b pb-2 flex items-center">
+                    <span class="bg-amber-100 text-amber-700 w-7 h-7 rounded-full inline-flex items-center justify-center text-sm mr-2 font-bold">2</span>
+                    立替（お財布から払ったお金）の申請
+                </h3>
+
+                <!-- 支払日 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">🗓️ お金を支払った日</label>
+                    <input type="date" id="exp_date" required class="w-full text-lg p-3 rounded-xl border border-gray-300 focus:ring-4 focus:ring-amber-200 focus:border-amber-500 font-medium">
+                </div>
+
+                <!-- 立替種別 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-2">🏷️ なにに使ったお金？</label>
+                    <div class="grid grid-cols-2 gap-2" id="expenseTypeContainer">
+                        <!-- JSで動的生成 -->
+                    </div>
+                </div>
+
+                <!-- 支払先 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">🏢 お店や場所（支払先）</label>
+                    <input type="text" id="exp_payee" required placeholder="例：ニトリ、JR京都駅、ファミリーマート" class="w-full p-3 rounded-xl border border-gray-300 focus:ring-4 focus:ring-amber-200 focus:border-amber-500 text-base">
+                </div>
+
+                <!-- 立替金額 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">💰 支払った合計金額（税込）</label>
+                    <div class="relative">
+                        <span class="absolute left-4 top-3.5 text-gray-400 font-bold text-lg">￥</span>
+                        <input type="number" id="exp_amount" required min="1" placeholder="金額を入力" class="w-full p-3 pl-10 rounded-xl border border-gray-300 focus:ring-4 focus:ring-amber-200 focus:border-amber-500 text-lg font-bold">
+                    </div>
+                </div>
+
+                <!-- 内容・備考 -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-1">📝 くわしい内容・備考</label>
+                    <textarea id="exp_description" rows="3" placeholder="例：リビング設置用のクッション2点購入。余った分の交通費など。" class="w-full p-3 rounded-xl border border-gray-300 focus:ring-4 focus:ring-amber-200 focus:border-amber-500 text-sm"></textarea>
+                </div>
+
+                <!-- 領収書アップロード -->
+                <div>
+                    <label class="block text-sm font-bold text-gray-700 mb-2">📸 レシート・領収書をパシャリ！（画像）</label>
+                    
+                    <div class="flex items-center justify-center w-full">
+                        <label class="flex flex-col items-center justify-center w-full h-36 border-2 border-dashed border-gray-300 rounded-2xl cursor-pointer bg-gray-50 hover:bg-gray-100 active:bg-gray-200 transition-all p-4">
+                            <div class="flex flex-col items-center justify-center text-center pt-5 pb-6" id="uploadPlaceholder">
+                                <span class="text-3xl mb-1">📷</span>
+                                <p class="text-sm font-extrabold text-amber-700">カメラを起動する / 画像を選ぶ</p>
+                                <p class="text-xs text-gray-500 mt-1">※スマホならそのまま写真が撮れます</p>
+                            </div>
+                            <input type="file" id="exp_receipt_file" accept="image/*" class="hidden" onchange="handleReceiptUpload(this)">
+                        </label>
+                    </div>
+
+                    <!-- プレビュー -->
+                    <div id="receiptPreviewContainer" class="mt-3 hidden bg-gray-100 p-2 rounded-xl relative border border-gray-200">
+                        <p class="text-xs font-bold text-gray-600 mb-1">📸 撮影された領収書：</p>
+                        <img id="receiptPreviewImg" src="" class="max-h-48 rounded-lg mx-auto object-contain">
+                        <button type="button" onclick="removeReceipt()" class="absolute top-2 right-2 bg-red-500 text-white w-8 h-8 rounded-full flex items-center justify-center shadow-md font-bold text-sm">✕</button>
+                    </div>
+                </div>
+
+                <!-- 送信ボタン -->
+                <button type="submit" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 active:from-amber-600 active:to-orange-600 text-white font-extrabold text-lg py-4 px-6 rounded-2xl shadow-md transform active:scale-95 transition-all text-center flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-coins"></i>
+                    <span>事務局に 立替申請 を送る</span>
+                </button>
+            </form>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- TAB 3: 申請履歴（りれき） -->
+        <!-- ========================================================= -->
+        <div id="panel-history" class="tab-content hidden">
+            <div class="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 space-y-4">
+                <div class="flex justify-between items-center border-b pb-3">
+                    <h3 class="text-lg font-black text-gray-800 flex items-center">
+                        📅 あなたの申請履歴
+                    </h3>
+                    <span id="historyStaffName" class="bg-amber-100 text-amber-800 text-xs font-bold px-3 py-1 rounded-full"></span>
+                </div>
+
+                <div class="space-y-4" id="historyListContainer">
+                    <!-- JSで履歴項目を動的生成 -->
+                </div>
+            </div>
+        </div>
+
+        <!-- ========================================================= -->
+        <!-- TAB 4: 管理者チェック・集計画面（かんり） -->
+        <!-- ========================================================= -->
+        <div id="panel-admin" class="tab-content hidden">
+            <div class="space-y-5">
+                
+                <!-- 集計ダッシュボード -->
+                <div class="bg-amber-900 text-amber-50 rounded-2xl p-5 shadow-md">
+                    <h3 class="text-lg font-black border-b border-amber-800 pb-2 mb-3 flex items-center justify-between">
+                        <span>📊 事務局チェック & 集計</span>
+                        <span class="text-xs bg-amber-800 px-2 py-1 rounded-lg">管理者モード</span>
+                    </h3>
+
+                    <!-- 絞り込み -->
+                    <div class="grid grid-cols-2 gap-2 mb-4 text-xs text-amber-950">
+                        <div>
+                            <label class="block text-amber-200 font-bold mb-1">👤 スタッフで絞り込み</label>
+                            <select id="adminFilterStaff" onchange="updateUI()" class="w-full p-2 rounded-lg bg-amber-50 font-bold text-gray-800">
+                                <option value="all">全員分を表示</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-amber-200 font-bold mb-1">🔍 状態</label>
+                            <select id="adminFilterStatus" onchange="updateUI()" class="w-full p-2 rounded-lg bg-amber-50 font-bold text-gray-800">
+                                <option value="all">すべて</option>
+                                <option value="pending" selected>確認待ちのみ ⏳</option>
+                                <option value="approved">確認済みのみ ✅</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <!-- 合計計算プレビュー -->
+                    <div class="bg-amber-950/40 p-4 rounded-xl space-y-2 text-sm">
+                        <div class="flex justify-between">
+                            <span>基本業務報酬 合計 (金額給):</span>
+                            <span class="font-bold" id="calcJobCount">¥0</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>移動手当・デリバリー費 合計:</span>
+                            <span class="font-bold" id="calcAllowances">¥0</span>
+                        </div>
+                        <div class="flex justify-between text-orange-200">
+                            <span>イレギュラー特別報酬 (時間給):</span>
+                            <span class="font-bold" id="calcIrregular">¥0 (0時間)</span>
+                        </div>
+                        <div class="flex justify-between text-teal-200">
+                            <span>立替清算 申請合計:</span>
+                            <span class="font-bold" id="calcExpenseTotal">¥0</span>
+                        </div>
+                        <div class="border-t border-amber-800 pt-2 flex justify-between font-bold text-base text-amber-300">
+                            <span>お支払い総額(目安):</span>
+                            <span class="text-xl font-black text-amber-200" id="calcGrandTotal">¥0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 🛠️ 【裏設定】基本報酬・単価設定マスター -->
+                <div class="bg-white rounded-2xl p-5 shadow-sm border border-orange-200 space-y-4">
+                    <h3 class="text-md font-black text-orange-900 border-b border-orange-100 pb-2 flex items-center justify-between">
+                        <span>⚙️ 基本報酬・単価の裏設定</span>
+                        <span class="text-xs bg-orange-100 text-orange-800 px-2.5 py-0.5 rounded-full font-bold">金額変更</span>
+                    </h3>
+
+                    <div class="space-y-3 text-sm">
+                        <!-- イレギュラー対応時給 -->
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold text-gray-700">⏱️ イレギュラー時給:</span>
+                            <div class="flex items-center gap-1">
+                                <input type="number" id="settingHourlyRate" class="w-24 p-1.5 border rounded-lg text-center font-bold text-gray-800" onchange="updateMasterSettingsFromUI()">
+                                <span class="text-xs font-bold text-gray-500">円</span>
+                            </div>
+                        </div>
+
+                        <!-- 移動手当 -->
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold text-gray-700">🚶 移動手当（1回分）:</span>
+                            <div class="flex items-center gap-1">
+                                <input type="number" id="settingTravelRate" class="w-24 p-1.5 border rounded-lg text-center font-bold text-gray-800" onchange="updateMasterSettingsFromUI()">
+                                <span class="text-xs font-bold text-gray-500">円</span>
+                            </div>
+                        </div>
+
+                        <!-- デリバリー費 -->
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold text-gray-700">📦 デリバリー費（1回分）:</span>
+                            <div class="flex items-center gap-1">
+                                <input type="number" id="settingDeliveryRate" class="w-24 p-1.5 border rounded-lg text-center font-bold text-gray-800" onchange="updateMasterSettingsFromUI()">
+                                <span class="text-xs font-bold text-gray-500">円</span>
+                            </div>
+                        </div>
+
+                        <!-- 各業務タイプの固定報酬 -->
+                        <div class="border-t pt-3 space-y-2">
+                            <p class="font-bold text-xs text-amber-800 bg-amber-50 p-1.5 rounded">👇 4つの各業務報酬（基本単価）</p>
+                            
+                            <div class="space-y-2 pl-1" id="settingJobRatesContainer">
+                                <!-- 動的に入力フィールドを生成 -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 📊 【スプシ・CSV連携】アップロード・ダウンロード -->
+                <div class="bg-white rounded-2xl p-5 shadow-sm border border-emerald-200 space-y-4">
+                    <h3 class="text-md font-black text-emerald-900 border-b border-emerald-100 pb-2 flex items-center justify-between">
+                        <span>📊 スプレッドシート連携 (CSV)</span>
+                        <span class="text-xs bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full font-bold">CSV対応</span>
+                    </h3>
+
+                    <!-- データダウンロード -->
+                    <div class="space-y-2">
+                        <h4 class="text-xs font-bold text-gray-700">📌 申請データをスプシに持っていく</h4>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button onclick="copyDataForSpreadsheet()" class="bg-gray-800 hover:bg-gray-900 active:scale-95 transition-all text-white font-bold text-xs py-2.5 px-3 rounded-lg flex items-center justify-center gap-1">
+                                <i class="fa-solid fa-copy"></i>
+                                <span>データを直接コピー</span>
+                            </button>
+                            <button onclick="downloadCSV()" class="bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all text-white font-bold text-xs py-2.5 px-3 rounded-lg flex items-center justify-center gap-1">
+                                <i class="fa-solid fa-file-arrow-down"></i>
+                                <span>CSVをダウンロード</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- データアップロード -->
+                    <div class="border-t pt-3 space-y-2">
+                        <h4 class="text-xs font-bold text-gray-700">📌 スプシ側のデータをアプリに読み込ませる</h4>
+                        <p class="text-[10px] text-gray-500">スタッフリストの更新や、過去の申請履歴のバックアップの取り込みが可能です。</p>
+
+                        <div class="grid grid-cols-1 gap-2">
+                            <!-- スタッフCSV読み込み -->
+                            <div class="border-2 border-dashed border-emerald-300 rounded-lg p-3 bg-emerald-50/50 hover:bg-emerald-50 transition-all text-center relative cursor-pointer">
+                                <input type="file" id="staffCsvFile" accept=".csv" class="absolute inset-0 opacity-0 cursor-pointer" onchange="importStaffCSV(this)">
+                                <span class="text-lg">👤</span>
+                                <p class="text-xs font-bold text-emerald-800">スタッフ名簿CSVを読み込む</p>
+                                <p class="text-[9px] text-gray-500">ヘッダー形式: スタッフID,名前</p>
+                            </div>
+                            
+                            <!-- 過去履歴CSV読み込み -->
+                            <div class="border-2 border-dashed border-emerald-300 rounded-lg p-3 bg-emerald-50/50 hover:bg-emerald-50 transition-all text-center relative cursor-pointer">
+                                <input type="file" id="historyCsvFile" accept=".csv" class="absolute inset-0 opacity-0 cursor-pointer" onchange="importHistoryCSV(this)">
+                                <span class="text-lg">📅</span>
+                                <p class="text-xs font-bold text-emerald-800">過去の履歴データCSVを読み込む</p>
+                                <p class="text-[9px] text-gray-500">ダウンロードしたCSVまたは同型TSV</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 届いた申請一覧 -->
+                <div class="space-y-4">
+                    <h3 class="text-base font-black text-gray-800 px-1 flex items-center justify-between">
+                        <span>📝 届いた申請一覧</span>
+                        <button onclick="clearAllDemoData()" class="text-xs text-red-600 hover:underline">データを全消去（テストリセット）</button>
+                    </h3>
+                    <div id="adminListContainer" class="space-y-3">
+                        <!-- JSで管理項目を動的生成 -->
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+    </main>
+
+    <!-- モーダル: 領収書画像の拡大表示 -->
+    <div id="receiptModal" class="fixed inset-0 bg-black/80 z-50 hidden flex items-center justify-center p-4">
+        <div class="max-w-md w-full bg-white rounded-2xl overflow-hidden shadow-2xl relative">
+            <div class="p-4 bg-gray-100 flex justify-between items-center border-b">
+                <span class="font-bold text-gray-800">📸 領収書の確認</span>
+                <button onclick="closeReceiptModal()" class="text-gray-500 hover:text-gray-800 text-xl font-bold">✕</button>
+            </div>
+            <div class="p-4 flex justify-center items-center bg-gray-950" style="min-height: 300px;">
+                <img id="modalReceiptImg" src="" class="max-w-full max-h-[70vh] object-contain">
+            </div>
+            <div class="p-4 bg-gray-50 text-center">
+                <button onclick="closeReceiptModal()" class="bg-gray-800 text-white px-6 py-2 rounded-xl font-bold w-full">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- お祝い/完了通知用の簡易トースト通知 -->
+    <div id="toastNotification" class="fixed bottom-24 left-1/2 transform -translate-x-1/2 bg-gray-900/90 text-white text-sm font-bold py-3 px-6 rounded-full shadow-lg z-50 hidden flex items-center gap-2">
+        <span id="toastIcon">🎉</span>
+        <span id="toastMessage">送信が完了しました！</span>
+    </div>
+
+
+    <!-- ========================================================= -->
+    <!-- JAVASCRIPT LOGIC -->
+    <!-- ========================================================= -->
+    <script>
+        // 初回ロード
+        window.onload = function() {
+            // 今日の日付をセット
+            const today = new Date().toISOString().split('T')[0];
+            document.getElementById('rep_date').value = today;
+            document.getElementById('exp_date').value = today;
+
+            // スタッフリスト設定
+            initStaffSelector();
+
+            // フォーム等の初期化
+            renderJobTypes();
+            renderExpenseTypes();
+            selectPropertyType('マンション'); // デフォルトはマンション
+
+            // 裏設定フォームの初期化
+            initMasterSettingsUI();
+
+            // UI反映
+            updateUI();
+        };
+
+        // スタッフ選択肢の作成
+        function initStaffSelector() {
+            const selector = document.getElementById('staffSelector');
+            const filterSelector = document.getElementById('adminFilterStaff');
+            
+            selector.innerHTML = '';
+            filterSelector.innerHTML = '<option value="all">全員分を表示</option>';
+
+            staffList.forEach(staff => {
+                const opt = document.createElement('option');
+                opt.value = staff.id;
+                opt.textContent = staff.name;
+                selector.appendChild(opt);
+
+                if (staff.id !== 'admin') {
+                    const filterOpt = document.createElement('option');
+                    filterOpt.value = staff.id;
+                    filterOpt.textContent = staff.name;
+                    filterSelector.appendChild(filterOpt);
+                }
+            });
+        }
+
+        // 裏設定フォームの初期値反映
+        function initMasterSettingsUI() {
+            document.getElementById('settingHourlyRate').value = masterSettings.hourlyRate;
+            document.getElementById('settingTravelRate').value = masterSettings.allowanceTravel;
+            document.getElementById('settingDeliveryRate').value = masterSettings.allowanceDelivery;
+
+            // 各業務の単価入力フィールド
+            const jobRatesContainer = document.getElementById('settingJobRatesContainer');
+            jobRatesContainer.innerHTML = '';
+            
+            jobTypes.forEach(job => {
+                const rate = masterSettings.jobRates[job.name] || 0;
+                const div = document.createElement('div');
+                div.className = "flex justify-between items-center gap-1";
+                div.innerHTML = `
+                    <span class="text-xs text-gray-600 font-medium">${job.name}:</span>
+                    <div class="flex items-center gap-1">
+                        <input type="number" data-job="${job.name}" value="${rate}" class="job-rate-input w-24 p-1 border rounded text-center font-bold text-gray-800" onchange="updateMasterSettingsFromUI()">
+                        <span class="text-[10px] text-gray-400 font-bold">円</span>
+                    </div>
+                `;
+                jobRatesContainer.appendChild(div);
+            });
+
+            // 報告画面のラベルも更新
+            document.getElementById('labelTravelAllowance').textContent = masterSettings.allowanceTravel.toLocaleString();
+            document.getElementById('labelDeliveryAllowance').textContent = masterSettings.allowanceDelivery.toLocaleString();
+            document.getElementById('labelHourlyRate').textContent = masterSettings.hourlyRate.toLocaleString();
+        }
+
+        // 裏設定UI変更時に内部データとLocalStorageへ保存
+        function updateMasterSettingsFromUI() {
+            const hourlyRateVal = parseInt(document.getElementById('settingHourlyRate').value) || 0;
+            const travelRateVal = parseInt(document.getElementById('settingTravelRate').value) || 0;
+            const deliveryRateVal = parseInt(document.getElementById('settingDeliveryRate').value) || 0;
+
+            const jobRates = {};
+            const jobInputs = document.querySelectorAll('.job-rate-input');
+            jobInputs.forEach(input => {
+                const jobName = input.getAttribute('data-job');
+                const jobVal = parseInt(input.value) || 0;
+                jobRates[jobName] = jobVal;
+            });
+
+            const newSettings = {
+                hourlyRate: hourlyRateVal,
+                allowanceTravel: travelRateVal,
+                allowanceDelivery: deliveryRateVal,
+                jobRates: jobRates
+            };
+
+            // DBまたはLocalStorageに保存
+            if (window.saveSettingsToDB) {
+                window.saveSettingsToDB(newSettings);
+            } else {
+                masterSettings = newSettings;
+                localStorage.setItem('kintai_master_settings', JSON.stringify(masterSettings));
+            }
+
+            // 反映
+            initMasterSettingsUI();
+            renderJobTypes(); // 業務タイプの金額表示を更新
+            updateUI();
+            showToast("⚙️ 設定単価を更新し、集計に反映しました！");
+        }
+
+        // スタッフの切り替え
+        function changeStaff(val) {
+            currentStaff = staffList.find(s => s.id === val);
+            
+            // Welcomeメッセージ更新
+            document.getElementById('welcomeMessage').textContent = `${currentStaff.name}さん、お疲れ様です！`;
+            
+            // 管理者の場合は強制的に管理タブへ移動、そうでなければ通常の報告タブへ
+            if (currentStaff.id === 'admin') {
+                switchTab('admin');
+            } else {
+                switchTab('report');
+            }
+
+            updateUI();
+        }
+
+        // タブ切り替え
+        function switchTab(tabId) {
+            activeTab = tabId;
+
+            // タブの見た目リセット
+            const tabs = ['report', 'expense', 'history', 'admin'];
+            tabs.forEach(t => {
+                const btn = document.getElementById(`tab-${t}`);
+                if (btn) {
+                    btn.className = "tab-transition flex flex-col items-center justify-center p-3 rounded-xl shadow-sm text-center bg-white text-gray-600 border border-gray-200";
+                }
+                const panel = document.getElementById(`panel-${t}`);
+                if (panel) panel.classList.add('hidden');
+            });
+
+            // 選択されたタブのスタイル適用
+            const activeBtn = document.getElementById(`tab-${tabId}`);
+            if (activeBtn) {
+                activeBtn.className = "tab-transition flex flex-col items-center justify-center p-3 rounded-xl shadow-md text-center bg-gradient-to-br from-amber-500 to-orange-500 text-white font-black border-transparent";
+            }
+            const activePanel = document.getElementById(`panel-${tabId}`);
+            if (activePanel) activePanel.classList.remove('hidden');
+
+            // 簡易説明ボックスの表示制御
+            const introBox = document.getElementById('introBox');
+            if (tabId === 'history' || tabId === 'admin') {
+                introBox.classList.add('hidden');
+            } else {
+                introBox.classList.remove('hidden');
+            }
+
+            updateUI();
+        }
+
+        // 業務種類のラジオボタンを大きく生成
+        function renderJobTypes() {
+            const container = document.getElementById('jobTypeContainer');
+            container.innerHTML = '';
+            
+            jobTypes.forEach((job, index) => {
+                const isChecked = index === 0 ? 'checked' : '';
+                const div = document.createElement('div');
+                const rate = masterSettings.jobRates[job.name] || 0;
+                
+                div.innerHTML = `
+                    <label class="flex items-center justify-between p-4 bg-gray-50 rounded-xl border-2 border-gray-200 cursor-pointer select-none active:bg-gray-100 transition-all font-bold">
+                        <div class="flex items-center">
+                            <input type="radio" name="job_type" value="${job.name}" ${isChecked} class="w-6 h-6 text-amber-600 focus:ring-amber-500 border-gray-300 mr-3">
+                            <span class="text-base text-gray-800">${job.name}</span>
+                        </div>
+                        <span class="text-xs text-orange-700 bg-orange-100/70 px-2 py-1 rounded">報酬: ¥${rate.toLocaleString()}</span>
+                    </label>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // 立替金種別のラジオボタンを大きく生成
+        function renderExpenseTypes() {
+            const container = document.getElementById('expenseTypeContainer');
+            container.innerHTML = '';
+
+            expenseTypes.forEach((exp, index) => {
+                const isChecked = index === 0 ? 'checked' : '';
+                const div = document.createElement('div');
+                div.innerHTML = `
+                    <label class="flex items-center p-4 bg-gray-50 rounded-xl border-2 border-gray-200 cursor-pointer select-none active:bg-gray-100 transition-all font-bold h-full">
+                        <input type="radio" name="expense_type" value="${exp.name}" ${isChecked} class="w-6 h-6 text-amber-600 focus:ring-amber-500 border-gray-300 mr-3">
+                        <span class="text-sm text-gray-800">${exp.name}</span>
+                    </label>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // 物件種別の手動選択トグル
+        function selectPropertyType(type) {
+            document.getElementById('rep_property_type').value = type;
+
+            const btnHouse = document.getElementById('btn-prop-house');
+            const btnApt = document.getElementById('btn-prop-apt');
+
+            if (type === '戸建て') {
+                btnHouse.className = "py-4 px-4 rounded-xl text-center border-2 font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 border-amber-500 bg-amber-50 text-amber-900 shadow-sm";
+                btnApt.className = "py-4 px-4 rounded-xl text-center border-2 font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 border-gray-200 bg-white text-gray-500";
+            } else {
+                btnHouse.className = "py-4 px-4 rounded-xl text-center border-2 font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 border-gray-200 bg-white text-gray-500";
+                btnApt.className = "py-4 px-4 rounded-xl text-center border-2 font-bold text-lg transition-all flex flex-col items-center justify-center gap-1 border-amber-500 bg-amber-50 text-amber-900 shadow-sm";
+            }
+        }
+
+        // イレギュラー対応時間調整
+        function adjustTime(diff) {
+            const input = document.getElementById('rep_irregular_minutes');
+            let current = parseInt(input.value) || 0;
+            current = Math.max(0, current + diff); // 0分以下にはならない
+            input.value = current;
+
+            // 表示更新
+            const hrs = Math.floor(current / 60);
+            const mins = current % 60;
+            document.getElementById('displayMinutes').textContent = current > 0 ? `${hrs > 0 ? hrs + '時間 ' : ''}${mins} 分` : 'なし';
+            document.getElementById('displayHours').textContent = current > 0 ? `(${current}分対応)` : '(0時間)';
+
+            // プレビュー料金計算
+            const previewBox = document.getElementById('rateCalculationPreview');
+            if (current > 0) {
+                previewBox.classList.remove('hidden');
+                const calculatedPay = Math.round((current / 60) * masterSettings.hourlyRate);
+                document.getElementById('previewPay').textContent = calculatedPay.toLocaleString();
+            } else {
+                previewBox.classList.add('hidden');
+            }
+        }
+
+        function handleReceiptUpload(input) {
+            const file = input.files[0];
+            if (!file) return;
+
+            document.getElementById('uploadPlaceholder').innerHTML = `
+                <span class="text-3xl animate-bounce">⏳</span>
+                <p class="text-sm font-bold text-gray-600">画像をよみこんでいます...</p>
+            `;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                uploadedReceiptBase64 = e.target.result;
+                
+                // プレビュー表示
+                document.getElementById('receiptPreviewImg').src = uploadedReceiptBase64;
+                document.getElementById('receiptPreviewContainer').classList.remove('hidden');
+                
+                // アップローダーのリセット
+                document.getElementById('uploadPlaceholder').innerHTML = `
+                    <span class="text-3xl mb-1">📷</span>
+                    <p class="text-sm font-extrabold text-amber-700">別の写真をえらぶ</p>
+                `;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function removeReceipt() {
+            uploadedReceiptBase64 = "";
+            document.getElementById('exp_receipt_file').value = "";
+            document.getElementById('receiptPreviewContainer').classList.add('hidden');
+            document.getElementById('uploadPlaceholder').innerHTML = `
+                <span class="text-3xl mb-1">📷</span>
+                <p class="text-sm font-extrabold text-amber-700">カメラを起動する / 画像を選ぶ</p>
+                <p class="text-xs text-gray-500 mt-1">※スマホならそのまま写真が撮れます</p>
+            `;
+        }
+
+        // =========================================================
+        // FORM SUBMISSION (データ送信)
+        // =========================================================
+        async function submitReport(e) {
+            e.preventDefault();
+            
+            const date = document.getElementById('rep_date').value;
+            const jobType = document.querySelector('input[name="job_type"]:checked').value;
+            const propertyType = document.getElementById('rep_property_type').value;
+            const propertyName = document.getElementById('rep_property_name').value;
+            const allowanceTravel = document.getElementById('rep_allowance_travel').checked;
+            const allowanceDelivery = document.getElementById('rep_allowance_delivery').checked;
+            const irregularMinutes = parseInt(document.getElementById('rep_irregular_minutes').value) || 0;
+
+            const currentJobRate = masterSettings.jobRates[jobType] || 0;
+
+            const newReport = {
+                staffId: currentStaff.id,
+                staffName: currentStaff.name,
+                date: date,
+                jobType: jobType,
+                propertyType: propertyType,
+                propertyName: propertyName,
+                allowance: { travel: allowanceTravel, delivery: allowanceDelivery },
+                irregularMinutes: irregularMinutes,
+                jobRate: currentJobRate,                             // 申請時の単価を保持
+                allowanceTravelRate: masterSettings.allowanceTravel,  // 申請時の手当を保持
+                allowanceDeliveryRate: masterSettings.allowanceDelivery,
+                hourlyRate: masterSettings.hourlyRate,
+                status: "pending",
+                timestamp: Date.now()
+            };
+
+            // DB保存(Firestore優先、なければローカル)
+            if (window.saveReportToDB) {
+                await window.saveReportToDB(newReport);
+            } else {
+                newReport.id = "rep_" + Date.now();
+                dbData.reports.push(newReport);
+                localStorage.setItem('kintai_db_data', JSON.stringify(dbData));
+            }
+
+            // トースト通知 & フォーム初期化
+            showToast("📝 業務報告を事務局に送信しました！");
+            
+            // フォームリセット
+            document.getElementById('rep_property_name').value = "";
+            document.getElementById('rep_allowance_travel').checked = false;
+            document.getElementById('rep_allowance_delivery').checked = false;
+            document.getElementById('rep_irregular_minutes').value = "0";
+            adjustTime(0); // 0分表示にリセット
+
+            // 履歴タブへ
+            switchTab('history');
+        }
+
+        async function submitExpense(e) {
+            e.preventDefault();
+
+            const date = document.getElementById('exp_date').value;
+            const expenseType = document.querySelector('input[name="expense_type"]:checked').value;
+            const payee = document.getElementById('exp_payee').value;
+            const amount = parseInt(document.getElementById('exp_amount').value) || 0;
+            const description = document.getElementById('exp_description').value;
+
+            const finalReceipt = uploadedReceiptBase64 || `https://placehold.co/400x500/e2e8f0/475569?text=${encodeURIComponent(payee + "_Receipt")}`;
+
+            const newExpense = {
+                staffId: currentStaff.id,
+                staffName: currentStaff.name,
+                date: date,
+                type: expenseType,
+                payee: payee,
+                amount: amount,
+                description: description,
+                receipt: finalReceipt,
+                status: "pending",
+                timestamp: Date.now()
+            };
+
+            // DB保存
+            if (window.saveExpenseToDB) {
+                await window.saveExpenseToDB(newExpense);
+            } else {
+                newExpense.id = "exp_" + Date.now();
+                dbData.expenses.push(newExpense);
+                localStorage.setItem('kintai_db_data', JSON.stringify(dbData));
+            }
+
+            // トースト通知 & フォーム初期化
+            showToast("🪙 立替申請を送信しました！");
+            
+            // フォームリセット
+            document.getElementById('exp_payee').value = "";
+            document.getElementById('exp_amount').value = "";
+            document.getElementById('exp_description').value = "";
+            removeReceipt();
+
+            // 履歴タブへ
+            switchTab('history');
+        }
+
+        // =========================================================
+        // UI RENDERING (描画)
+        // =========================================================
+        function updateUI() {
+            // 現在の選択スタッフをヘッダーのセレクトボックスに同期
+            document.getElementById('staffSelector').value = currentStaff.id;
+
+            // あなたの申請履歴ページのヘッダーに名前反映
+            document.getElementById('historyStaffName').textContent = currentStaff.name;
+
+            // 1. 履歴リストの描画
+            renderHistoryList();
+
+            // 2. 管理画面の描画
+            renderAdminDashboard();
+        }
+
+        // 履歴ページのアイテム描画
+        function renderHistoryList() {
+            const container = document.getElementById('historyListContainer');
+            container.innerHTML = '';
+
+            const myReports = dbData.reports
+                .filter(r => r.staffId === currentStaff.id)
+                .map(r => ({ ...r, category: 'report' }));
+
+            const myExpenses = dbData.expenses
+                .filter(e => e.staffId === currentStaff.id)
+                .map(e => ({ ...e, category: 'expense' }));
+
+            const mergedList = [...myReports, ...myExpenses].sort((a, b) => b.timestamp - a.timestamp);
+
+            if (mergedList.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-8 text-gray-400 font-bold">
+                        <span class="text-4xl block mb-2">🏝️</span>
+                        まだ申請がありません
+                    </div>
+                `;
+                return;
+            }
+
+            mergedList.forEach(item => {
+                const card = document.createElement('div');
+                const isApproved = item.status === 'approved';
+                const statusBadge = isApproved 
+                    ? `<span class="bg-green-100 text-green-700 text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1"><i class="fa-solid fa-circle-check"></i> 確認済OK!</span>`
+                    : `<span class="bg-amber-100 text-amber-700 text-xs font-bold px-2.5 py-1 rounded-full flex items-center gap-1"><i class="fa-solid fa-clock animate-pulse"></i> チェック中</span>`;
+
+                if (item.category === 'report') {
+                    // 単価レート（ない場合は現在のマスターを参照）
+                    const travelRate = item.allowanceTravelRate !== undefined ? item.allowanceTravelRate : masterSettings.allowanceTravel;
+                    const deliveryRate = item.allowanceDeliveryRate !== undefined ? item.allowanceDeliveryRate : masterSettings.allowanceDelivery;
+                    const baseRate = item.jobRate !== undefined ? item.jobRate : (masterSettings.jobRates[item.jobType] || 0);
+                    const appliedHourlyRate = item.hourlyRate !== undefined ? item.hourlyRate : masterSettings.hourlyRate;
+
+                    let allowanceStr = [];
+                    let allowanceVal = 0;
+                    if (item.allowance?.travel) {
+                        allowanceStr.push(`移動手当(¥${travelRate.toLocaleString()})`);
+                        allowanceVal += travelRate;
+                    }
+                    if (item.allowance?.delivery) {
+                        allowanceStr.push(`デリバリー(¥${deliveryRate.toLocaleString()})`);
+                        allowanceVal += deliveryRate;
+                    }
+                    const allowanceText = allowanceStr.length > 0 ? allowanceStr.join(" ＋ ") : "手当なし";
+
+                    // イレギュラー対応金額
+                    const irregularPay = Math.round(((item.irregularMinutes || 0) / 60) * appliedHourlyRate);
+                    let irregularText = item.irregularMinutes > 0 
+                        ? `<p class="text-xs font-bold text-red-600 mt-1">⏱️ イレギュラー対応: ${item.irregularMinutes}分 (約${irregularPay.toLocaleString()}円分)</p>` 
+                        : '';
+
+                    const subTotal = baseRate + allowanceVal + irregularPay;
+
+                    card.className = "p-4 rounded-xl border border-gray-100 bg-amber-50/35 space-y-2";
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start">
+                            <span class="text-xs font-bold text-gray-500">${formatDate(item.date)}</span>
+                            ${statusBadge}
+                        </div>
+                        <div class="font-bold text-gray-800 text-sm flex justify-between">
+                            <span>
+                                <span class="bg-amber-100 text-amber-800 text-xs px-2 py-0.5 rounded mr-1">業務</span>
+                                ${item.jobType}
+                            </span>
+                            <span class="text-sm font-extrabold text-orange-800">¥${subTotal.toLocaleString()}</span>
+                        </div>
+                        <div class="text-xs text-gray-600 space-y-1 bg-white p-2.5 rounded-lg border border-gray-100">
+                            <p><strong>基本報酬単価:</strong> ¥${baseRate.toLocaleString()}</p>
+                            <p><strong>物件：</strong> ${item.propertyType}（${item.propertyName}）</p>
+                            <p><strong>手当：</strong> ${allowanceText}</p>
+                            ${irregularText}
+                        </div>
+                    `;
+                } else {
+                    // 立替申請カード
+                    card.className = "p-4 rounded-xl border border-gray-100 bg-teal-50/25 space-y-2";
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start">
+                            <span class="text-xs font-bold text-gray-500">${formatDate(item.date)}</span>
+                            ${statusBadge}
+                        </div>
+                        <div class="font-bold text-gray-800 text-sm flex justify-between items-center">
+                            <span>
+                                <span class="bg-teal-100 text-teal-800 text-xs px-2 py-0.5 rounded mr-1">立替</span>
+                                ${item.type}
+                            </span>
+                            <span class="text-lg font-black text-teal-700">¥${item.amount.toLocaleString()}</span>
+                        </div>
+                        <div class="text-xs text-gray-600 space-y-1 bg-white p-2.5 rounded-lg border border-gray-100">
+                            <p><strong>支払先：</strong> ${item.payee}</p>
+                            <p><strong>内容：</strong> ${item.description || 'なし'}</p>
+                            <div class="pt-1.5 flex justify-end">
+                                <button type="button" onclick="showReceiptModal('${item.receipt}')" class="text-amber-700 hover:text-amber-800 font-extrabold flex items-center gap-1 text-[11px] bg-amber-50 px-2 py-1 rounded border">
+                                    <i class="fa-solid fa-receipt"></i> 領収書を見る
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                container.appendChild(card);
+            });
+        }
+
+        function renderAdminDashboard() {
+            // 管理絞り込みフィルター用のスタッフドロップダウンを同期
+            const adminFilterSelector = document.getElementById('adminFilterStaff');
+            const currentSelected = adminFilterSelector.value;
+            adminFilterSelector.innerHTML = '<option value="all">全員分を表示</option>';
+            staffList.forEach(staff => {
+                if (staff.id !== 'admin') {
+                    const opt = document.createElement('option');
+                    opt.value = staff.id;
+                    opt.textContent = staff.name;
+                    adminFilterSelector.appendChild(opt);
+                }
+            });
+            adminFilterSelector.value = currentSelected;
+
+            const filterStaff = adminFilterSelector.value;
+            const filterStatus = document.getElementById('adminFilterStatus').value;
+            const container = document.getElementById('adminListContainer');
+            container.innerHTML = '';
+
+            // データフィルタ
+            const filteredReports = dbData.reports.filter(r => {
+                const matchStaff = filterStaff === 'all' || r.staffId === filterStaff;
+                const matchStatus = filterStatus === 'all' || r.status === filterStatus;
+                return matchStaff && matchStatus;
+            });
+
+            const filteredExpenses = dbData.expenses.filter(e => {
+                const matchStaff = filterStaff === 'all' || e.staffId === filterStaff;
+                const matchStatus = filterStatus === 'all' || e.status === filterStatus;
+                return matchStaff && matchStatus;
+            });
+
+            // 集計
+            let totalJobPay = 0;
+            let totalAllowances = 0;
+            let totalIrregularPay = 0;
+            let totalExpenses = 0;
+            let totalIrregularMinutes = 0;
+
+            // 1. 報告の集計
+            filteredReports.forEach(r => {
+                // 保存単価がない場合は現マスタ金額で補完
+                const baseRate = r.jobRate !== undefined ? r.jobRate : (masterSettings.jobRates[r.jobType] || 0);
+                const travelRate = r.allowanceTravelRate !== undefined ? r.allowanceTravelRate : masterSettings.allowanceTravel;
+                const deliveryRate = r.allowanceDeliveryRate !== undefined ? r.allowanceDeliveryRate : masterSettings.allowanceDelivery;
+                const appliedHourlyRate = r.hourlyRate !== undefined ? r.hourlyRate : masterSettings.hourlyRate;
+
+                totalJobPay += baseRate;
+                
+                if (r.allowance?.travel) totalAllowances += travelRate;
+                if (r.allowance?.delivery) totalAllowances += deliveryRate;
+                
+                totalIrregularMinutes += r.irregularMinutes || 0;
+                totalIrregularPay += Math.round(((r.irregularMinutes || 0) / 60) * appliedHourlyRate);
+            });
+
+            // 2. 立替の集計
+            filteredExpenses.forEach(e => {
+                totalExpenses += e.amount || 0;
+            });
+
+            // 総支払額
+            const grandTotal = totalJobPay + totalAllowances + totalIrregularPay + totalExpenses;
+
+            // 集計表示更新
+            document.getElementById('calcJobCount').textContent = `¥${totalJobPay.toLocaleString()}`;
+            document.getElementById('calcAllowances').textContent = `¥${totalAllowances.toLocaleString()}`;
+            document.getElementById('calcIrregular').textContent = `¥${totalIrregularPay.toLocaleString()} (${(totalIrregularMinutes/60).toFixed(1)}時間分)`;
+            document.getElementById('calcExpenseTotal').textContent = `¥${totalExpenses.toLocaleString()}`;
+            document.getElementById('calcGrandTotal').textContent = `¥${grandTotal.toLocaleString()}`;
+
+            // リスト表示
+            const mergedList = [
+                ...filteredReports.map(r => ({ ...r, category: 'report' })),
+                ...filteredExpenses.map(e => ({ ...e, category: 'expense' }))
+            ].sort((a, b) => b.timestamp - a.timestamp);
+
+            if (mergedList.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-8 text-gray-400 font-bold bg-white rounded-xl border">
+                        <span class="text-3xl block mb-1">🔍</span>
+                        該当する申請はありません
+                    </div>
+                `;
+                return;
+            }
+
+            mergedList.forEach(item => {
+                const card = document.createElement('div');
+                const isApproved = item.status === 'approved';
+                
+                const actionButton = isApproved
+                    ? `<button onclick="toggleItemStatus('${item.category}', '${item.id}', 'pending')" class="bg-gray-200 hover:bg-gray-300 active:bg-gray-400 text-gray-700 text-xs font-bold py-1.5 px-3 rounded-lg flex items-center gap-1 transition-all">
+                        <span>未完了に戻す</span>
+                       </button>`
+                    : `<button onclick="toggleItemStatus('${item.category}', '${item.id}', 'approved')" class="bg-green-600 hover:bg-green-700 active:bg-green-800 text-white text-xs font-black py-1.5 px-3 rounded-lg flex items-center gap-1 shadow-sm transition-all">
+                        <i class="fa-solid fa-check"></i>
+                        <span>確認OKにする</span>
+                       </button>`;
+
+                const statusLabel = isApproved
+                    ? `<span class="bg-green-100 text-green-800 text-xs font-bold px-2 py-0.5 rounded-full">確認済 ✅</span>`
+                    : `<span class="bg-amber-100 text-amber-800 text-xs font-bold px-2 py-0.5 rounded-full animate-pulse">確認待ち ⏳</span>`;
+
+                if (item.category === 'report') {
+                    const travelRate = item.allowanceTravelRate !== undefined ? item.allowanceTravelRate : masterSettings.allowanceTravel;
+                    const deliveryRate = item.allowanceDeliveryRate !== undefined ? item.allowanceDeliveryRate : masterSettings.allowanceDelivery;
+                    const baseRate = item.jobRate !== undefined ? item.jobRate : (masterSettings.jobRates[item.jobType] || 0);
+                    const appliedHourlyRate = item.hourlyRate !== undefined ? item.hourlyRate : masterSettings.hourlyRate;
+
+                    let allowances = [];
+                    if (item.allowance?.travel) allowances.push(`移動(${travelRate}円)`);
+                    if (item.allowance?.delivery) allowances.push(`デリバリー(${deliveryRate}円)`);
+                    const allowanceStr = allowances.length > 0 ? allowances.join(" / ") : "手当なし";
+
+                    const irrPay = Math.round(((item.irregularMinutes || 0) / 60) * appliedHourlyRate);
+                    const irregularStr = item.irregularMinutes > 0 
+                        ? `<p class="text-xs text-red-600 bg-red-50 p-1.5 rounded font-bold">⚠️ イレギュラー対応: ${item.irregularMinutes}分 (約${irrPay.toLocaleString()}円/時給${appliedHourlyRate}円)</p>`
+                        : '';
+
+                    card.className = `p-4 rounded-xl border bg-white space-y-2.5 shadow-sm border-l-4 ${isApproved ? 'border-l-green-500' : 'border-l-amber-500'}`;
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <span class="text-xs bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded mr-1">業務報告</span>
+                                <span class="font-extrabold text-sm text-gray-800">${item.staffName}</span>
+                            </div>
+                            ${statusLabel}
+                        </div>
+                        <div class="text-xs text-gray-600 space-y-1">
+                            <p><strong>勤務日:</strong> ${formatDate(item.date)}</p>
+                            <p><strong>業務名:</strong> ${item.jobType} (基本単価: ¥${baseRate.toLocaleString()})</p>
+                            <p><strong>物件:</strong> ${item.propertyType} (${item.propertyName})</p>
+                            <p><strong>手当:</strong> ${allowanceStr}</p>
+                            ${irregularStr}
+                        </div>
+                        <div class="flex justify-between items-center pt-2 border-t text-xs">
+                            <span class="text-gray-400">申請: ${formatTime(item.timestamp)}</span>
+                            ${actionButton}
+                        </div>
+                    `;
+                } else {
+                    card.className = `p-4 rounded-xl border bg-white space-y-2.5 shadow-sm border-l-4 ${isApproved ? 'border-l-green-500' : 'border-l-teal-500'}`;
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start">
+                            <div>
+                                <span class="text-xs bg-teal-100 text-teal-800 font-bold px-2 py-0.5 rounded mr-1">立替清算</span>
+                                <span class="font-extrabold text-sm text-gray-800">${item.staffName}</span>
+                            </div>
+                            ${statusLabel}
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-sm font-bold text-gray-700">${item.type}</span>
+                            <span class="text-base font-black text-teal-700">¥${item.amount.toLocaleString()}</span>
+                        </div>
+                        <div class="text-xs text-gray-600 space-y-1">
+                            <p><strong>支払日:</strong> ${formatDate(item.date)}</p>
+                            <p><strong>支払先:</strong> ${item.payee}</p>
+                            <p><strong>備考:</strong> ${item.description || 'なし'}</p>
+                        </div>
+                        <div class="flex justify-between items-center pt-2 border-t text-xs">
+                            <button onclick="showReceiptModal('${item.receipt}')" class="text-amber-700 font-bold hover:underline flex items-center gap-1">
+                                <i class="fa-solid fa-receipt"></i> 領収書を確認
+                            </button>
+                            ${actionButton}
+                        </div>
+                    `;
+                }
+
+                container.appendChild(card);
+            });
+        }
+
+        async function toggleItemStatus(type, id, newStatus) {
+            const dbType = type === 'report' ? 'reports' : 'expenses';
+            
+            if (window.updateStatusInDB) {
+                await window.updateStatusInDB(dbType, id, newStatus);
+            } else {
+                const list = dbData[dbType];
+                const item = list.find(x => x.id === id);
+                if (item) {
+                    item.status = newStatus;
+                    localStorage.setItem('kintai_db_data', JSON.stringify(dbData));
+                    updateUI();
+                }
+            }
+
+            showToast(newStatus === 'approved' ? "✅ 確認済に更新しました！" : "⏳ 未完了に戻しました。");
+        }
+
+        // デモ用全データクリア
+        function clearAllDemoData() {
+            if (confirm("全ての申請データを消去してもよろしいですか？（※一度消すと戻せません。初期状態に戻ります）")) {
+                dbData = { reports: [], expenses: [] };
+                localStorage.setItem('kintai_db_data', JSON.stringify(dbData));
+                updateUI();
+                showToast("🗑️ すべての申請データを消去しました。");
+            }
+        }
+
+        // =========================================================
+        // CSV EXPORT/IMPORT LOGIC
+        // =========================================================
+
+        // TSV形式でコピペ用
+        function copyDataForSpreadsheet() {
+            let text = "日付\tスタッフ名\t区分\t業務名/立替種類\t物件種別/支払先\t物件名/内容・備考\t移動手当金額\tデリバリー費\t特別時給時間(分)\t合計支払額\t状態\n";
+
+            dbData.reports.forEach(r => {
+                const baseRate = r.jobRate !== undefined ? r.jobRate : (masterSettings.jobRates[r.jobType] || 0);
+                const travelRate = r.allowanceTravelRate !== undefined ? r.allowanceTravelRate : masterSettings.allowanceTravel;
+                const deliveryRate = r.allowanceDeliveryRate !== undefined ? r.allowanceDeliveryRate : masterSettings.allowanceDelivery;
+                const appliedHourlyRate = r.hourlyRate !== undefined ? r.hourlyRate : masterSettings.hourlyRate;
+
+                const irrPay = Math.round(((r.irregularMinutes || 0) / 60) * appliedHourlyRate);
+                const tAllowance = r.allowance?.travel ? travelRate : 0;
+                const dAllowance = r.allowance?.delivery ? deliveryRate : 0;
+                const total = baseRate + tAllowance + dAllowance + irrPay;
+
+                text += `${r.date}\t${r.staffName}\t業務報告\t${r.jobType}\t${r.propertyType}\t${r.propertyName}\t${tAllowance}\t${dAllowance}\t${r.irregularMinutes}\t${total}\t${r.status === 'approved' ? '確認済' : '未完了'}\n`;
+            });
+
+            dbData.expenses.forEach(e => {
+                text += `${e.date}\t${e.staffName}\t立替精算\t${e.type}\t${e.payee}\t${e.description || ''}\t-\t-\t-\t${e.amount}\t${e.status === 'approved' ? '確認済' : '未完了'}\n`;
+            });
+
+            const tempTextarea = document.createElement('textarea');
+            tempTextarea.value = text;
+            document.body.appendChild(tempTextarea);
+            tempTextarea.select();
+            
+            try {
+                document.execCommand('copy');
+                showToast("📋 スプシ用のデータ（タブ区切り）をコピーしました！");
+            } catch (err) {
+                showToast("⚠️ コピーに失敗しました。");
+            }
+            document.body.removeChild(tempTextarea);
+        }
+
+        // CSVファイルとしてダウンロード
+        function downloadCSV() {
+            let csvContent = "\uFEFF"; // EXCELで開いたときの文字化けを防ぐためのBOMを追加
+            csvContent += "申請ID,日付,スタッフ名,申請種類,業務・立替項目,物件種別・支払先,物件名・備考,移動手当金額,デリバリー費金額,特別時給時間(分),合計額,状態\n";
+
+            dbData.reports.forEach(r => {
+                const baseRate = r.jobRate !== undefined ? r.jobRate : (masterSettings.jobRates[r.jobType] || 0);
+                const travelRate = r.allowanceTravelRate !== undefined ? r.allowanceTravelRate : masterSettings.allowanceTravel;
+                const deliveryRate = r.allowanceDeliveryRate !== undefined ? r.allowanceDeliveryRate : masterSettings.allowanceDelivery;
+                const appliedHourlyRate = r.hourlyRate !== undefined ? r.hourlyRate : masterSettings.hourlyRate;
+
+                const irrPay = Math.round(((r.irregularMinutes || 0) / 60) * appliedHourlyRate);
+                const tAllowance = r.allowance?.travel ? travelRate : 0;
+                const dAllowance = r.allowance?.delivery ? deliveryRate : 0;
+                const total = baseRate + tAllowance + dAllowance + irrPay;
+
+                csvContent += `"${r.id}","${r.date}","${r.staffName}","業務報告","${r.jobType}","${r.propertyType}","${r.propertyName.replace(/"/g, '""')}","${tAllowance}","${dAllowance}","${r.irregularMinutes}","${total}","${r.status === 'approved' ? '確認済' : '確認待ち'}"\n`;
+            });
+
+            dbData.expenses.forEach(e => {
+                csvContent += `"${e.id}","${e.date}","${e.staffName}","立替清算","${e.type}","${e.payee.replace(/"/g, '""')}","${(e.description || '').replace(/"/g, '""')}","0","0","0","${e.amount}","${e.status === 'approved' ? '確認済' : '確認待ち'}"\n`;
+            });
+
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            
+            const now = new Date();
+            const dateStr = now.getFullYear() + String(now.getMonth()+1).padStart(2,'0') + String(now.getDate()).padStart(2,'0');
+            link.setAttribute("download", `おしごと申請集計_${dateStr}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            showToast("💾 CSVファイルをダウンロードしました。");
+        }
+
+        // スタッフ名簿CSVのインポート
+        function importStaffCSV(input) {
+            const file = input.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const text = e.target.result;
+                const lines = text.split(/\r\n|\n/);
+                const newStaffList = [];
+
+                // 簡易パース
+                for (let i = 0; i < lines.length; i++) {
+                    if (lines[i].trim() === '') continue;
+                    const cols = lines[i].split(',');
+                    if (cols.length >= 2) {
+                        const id = cols[0].replace(/"/g, '').trim();
+                        const name = cols[1].replace(/"/g, '').trim();
+                        
+                        // ヘッダー行をスキップ
+                        if (id === "スタッフID" || id === "id") continue;
+
+                        newStaffList.push({ id: id, name: name });
+                    }
+                }
+
+                if (newStaffList.length > 0) {
+                    // 管理者アカウントを常に末尾に追加
+                    newStaffList.push({ id: "admin", name: "【管理者】チェック用" });
+                    staffList = newStaffList;
+                    localStorage.setItem('kintai_staff_list', JSON.stringify(staffList));
+                    initStaffSelector();
+                    showToast(`👤 ${newStaffList.length - 1}名のスタッフ名簿を読み込みました！`);
+                } else {
+                    showToast("⚠️ 有効なCSVデータが見つかりませんでした。");
+                }
+            };
+            reader.readAsText(file, "UTF-8");
+        }
+
+        // 過去の申請履歴CSVのインポート
+        function importHistoryCSV(input) {
+            const file = input.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const text = e.target.result;
+                const lines = text.split(/\r\n|\n/);
+                
+                let importedReports = [];
+                let importedExpenses = [];
+
+                for (let i = 1; i < lines.length; i++) { // ヘッダーはスキップ
+                    if (lines[i].trim() === '') continue;
+                    
+                    // カンマ分割（簡易的なダブルクォーテーション対応）
+                    const cols = lines[i].split(',').map(v => v.replace(/^"|"$/g, '').trim());
+                    if (cols.length < 11) continue;
+
+                    const id = cols[0];
+                    const date = cols[1];
+                    const staffName = cols[2];
+                    const categoryType = cols[3];
+                    const jobOrExpenseType = cols[4];
+                    const propTypeOrPayee = cols[5];
+                    const propNameOrDesc = cols[6];
+                    const travelAllowanceAmt = parseInt(cols[7]) || 0;
+                    const deliveryAllowanceAmt = parseInt(cols[8]) || 0;
+                    const irregularMins = parseInt(cols[9]) || 0;
+                    const totalAmt = parseInt(cols[10]) || 0;
+                    const status = cols[11] === '確認済' ? 'approved' : 'pending';
+
+                    // 既存のスタッフリストからstaffIdを引き当てる（見つからなければnameを簡易IDに）
+                    const matchedStaff = staffList.find(s => s.name === staffName);
+                    const staffId = matchedStaff ? matchedStaff.id : "import_user";
+
+                    if (categoryType === '業務報告') {
+                        importedReports.push({
+                            id: id || "rep_import_" + Date.now() + "_" + i,
+                            staffId: staffId,
+                            staffName: staffName,
+                            date: date,
+                            jobType: jobOrExpenseType,
+                            propertyType: propTypeOrPayee,
+                            propertyName: propNameOrDesc,
+                            allowance: { travel: travelAllowanceAmt > 0, delivery: deliveryAllowanceAmt > 0 },
+                            irregularMinutes: irregularMins,
+                            jobRate: totalAmt - travelAllowanceAmt - deliveryAllowanceAmt - Math.round((irregularMins/60)*masterSettings.hourlyRate),
+                            allowanceTravelRate: travelAllowanceAmt > 0 ? travelAllowanceAmt : masterSettings.allowanceTravel,
+                            allowanceDeliveryRate: deliveryAllowanceAmt > 0 ? deliveryAllowanceAmt : masterSettings.allowanceDelivery,
+                            status: status,
+                            timestamp: Date.now() - (i * 1000) // 重複しないダミータイムスタンプ
+                        });
+                    } else if (categoryType === '立替清算') {
+                        importedExpenses.push({
+                            id: id || "exp_import_" + Date.now() + "_" + i,
+                            staffId: staffId,
+                            staffName: staffName,
+                            date: date,
+                            type: jobOrExpenseType,
+                            payee: propTypeOrPayee,
+                            description: propNameOrDesc,
+                            amount: totalAmt,
+                            receipt: "https://placehold.co/400x500/cbd5e1/1e293b?text=Imported_Receipt",
+                            status: status,
+                            timestamp: Date.now() - (i * 1000)
+                        });
+                    }
+                }
+
+                if (importedReports.length > 0 || importedExpenses.length > 0) {
+                    dbData.reports = [...dbData.reports, ...importedReports];
+                    dbData.expenses = [...dbData.expenses, ...importedExpenses];
+                    localStorage.setItem('kintai_db_data', JSON.stringify(dbData));
+                    updateUI();
+                    showToast(`📅 履歴データを読み込みました！ (業務:${importedReports.length}件, 立替:${importedExpenses.length}件)`);
+                } else {
+                    showToast("⚠️ 有効な申請データが見つかりませんでした。フォーマットを確認してください。");
+                }
+            };
+            reader.readAsText(file, "UTF-8");
+        }
+
+        // =========================================================
+        // HELPERS (便利ツール)
+        // =========================================================
+        function formatDate(dateStr) {
+            if (!dateStr) return '';
+            const d = new Date(dateStr);
+            const days = ['日', '月', '火', '水', '木', '金', '土'];
+            return `${d.getMonth() + 1}月${d.getDate()}日(${days[d.getDay()]})`;
+        }
+
+        function formatTime(timestamp) {
+            const d = new Date(timestamp);
+            return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+        }
+
+        function showToast(message, icon = "🎉") {
+            const toast = document.getElementById('toastNotification');
+            document.getElementById('toastIcon').textContent = icon;
+            document.getElementById('toastMessage').textContent = message;
+
+            toast.classList.remove('hidden');
+            toast.className = "fixed bottom-24 left-1/2 transform -translate-x-1/2 bg-gray-900/90 text-white text-xs sm:text-sm font-bold py-3 px-6 rounded-full shadow-lg z-50 flex items-center gap-2 animate-bounce";
+            
+            setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 4000);
+        }
+
+        function showReceiptModal(imgSrc) {
+            document.getElementById('modalReceiptImg').src = imgSrc;
+            document.getElementById('receiptModal').classList.remove('hidden');
+        }
+
+        function closeReceiptModal() {
+            document.getElementById('receiptModal').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
